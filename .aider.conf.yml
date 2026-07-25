@@ -1,0 +1,4 @@
+model: ollama_chat/qwen2.5:7b
+auto-commits: false
+stream: true
+map-tokens: 1024
