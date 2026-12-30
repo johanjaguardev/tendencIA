@@ -1,2 +1,7 @@
 .DS_Store
 **/.DS_Store
+# Aider & secretos locales
+.env
+.aider.chat.history.md
+.aider.input.history
+.aider.tags.cache.v4/
