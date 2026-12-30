@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Sync local docs (*.md) -> GitHub Issues -> Project v2 -> Wiki.
 Idempotent: matches Issues by ID in title/frontmatter, updates instead of duplicating.
-Skips BASELINE and completed/merged enablers. Auto-creates missing labels.
+Creates missing labels automatically. Includes closed/done items in Project for traceability.
 """
 import json
 import os
@@ -50,7 +50,6 @@ def ensure_labels(labels):
 
 def collect_docs():
     items = []
-    skip_ids = {"BASELINE", "EN-01"}
     for d in DOCS_DIRS:
         if not d.exists():
             continue
@@ -58,11 +57,9 @@ def collect_docs():
             raw = p.read_text(encoding="utf-8")
             fm, body = parse_frontmatter(raw)
             ident = fm.get("id", "").upper()
-            if not ident or ident in skip_ids:
+            if not ident:
                 continue
             status = fm.get("status", "in-progress").lower()
-            if status in ("done", "merged"):
-                continue
             labels = [x.strip() for x in fm.get("labels", "enabler,story,qa").split(",") if x.strip()]
             items.append({
                 "id": ident,
@@ -91,7 +88,7 @@ def find_issue_by_id(issues, ident):
 
 def upsert_issue(item, existing):
     ensure_labels(item["labels"])
-    state = "closed" if item["status"] == "done" else "open"
+    state = "closed" if item["status"] in ("done", "merged") else "open"
     if existing:
         num = existing["number"]
         run(["gh", "issue", "edit", str(num), "--repo", REPO,
