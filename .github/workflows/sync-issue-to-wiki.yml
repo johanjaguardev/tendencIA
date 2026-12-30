@@ -1,32 +1,41 @@
-name: Sync Issues to Wiki
+name: Sync Docs to Issues, Project and Wiki
 
 on:
-  issues:
-    types: [opened, edited, closed, reopened, labeled, unlabeled]
   push:
     branches: [main]
     paths:
-      - 'docs/**'
+      - 'docs/enablers/**'
+      - 'docs/hu/**'
       - 'scripts/sync_tasks_to_gh_and_wiki.py'
+  issues:
+    types: [opened, edited, closed, reopened]
   workflow_dispatch:
 
 permissions:
   contents: write
-  issues: read
+  issues: write
 
 jobs:
   sync:
     runs-on: ubuntu-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
+
+      - name: Install gh CLI
+        run: |
+          type -p curl >/dev/null || (sudo apt update && sudo apt install curl -y)
+          curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg | sudo dd of=/usr/share/keyrings/githubcli-archive-keyring.gpg
+          sudo chmod go+r /usr/share/keyrings/githubcli-archive-keyring.gpg
+          echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" | sudo tee /etc/apt/sources.list.d/github-cli.list > /dev/null
+          sudo apt update
+          sudo apt install gh -y
 
       - name: Clone wiki
         run: |
           git clone https://x-access-token:${{ secrets.WIKI_PUSH_TOKEN }}@github.com/johanjaguardev/tendencIA.wiki.git /tmp/tendencIA.wiki
 
-      - name: Run sync
+      - name: Sync docs -> issues/project/wiki
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.WIKI_PUSH_TOKEN }}
           WIKI_DIR: /tmp/tendencIA.wiki
         run: python3 scripts/sync_tasks_to_gh_and_wiki.py
