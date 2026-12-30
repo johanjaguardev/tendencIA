@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Sync local docs (*.md) -> GitHub Issues -> Project v2 -> Wiki.
 Idempotent: matches Issues by ID in title/frontmatter, updates instead of duplicating.
-Skips BASELINE and already completed/merged enablers.
+Skips BASELINE and completed/merged enablers. Auto-creates missing labels.
 """
 import json
 import os
@@ -19,11 +19,13 @@ END_ENABLERS = "<!-- AUTO:enablers:end -->"
 START_BOARD = "<!-- AUTO:board:start -->"
 END_BOARD = "<!-- AUTO:board:end -->"
 
+
 def run(cmd, cwd=None, check=True):
     r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
     if check and r.returncode != 0:
         raise RuntimeError(f"{cmd} failed: {r.stderr}")
     return r.stdout
+
 
 def parse_frontmatter(text: str):
     m = re.match(r"^---\n(.*?)\n---\n", text, re.DOTALL)
@@ -35,6 +37,16 @@ def parse_frontmatter(text: str):
             k, v = line.split(":", 1)
             fm[k.strip()] = v.strip().strip("[]").replace('"', '')
     return fm, text[m.end():]
+
+
+def ensure_labels(labels):
+    for l in labels:
+        l = l.strip()
+        if not l:
+            continue
+        run(["gh", "label", "create", l, "--repo", REPO,
+             "--color", "ededed", "--force"], check=False)
+
 
 def collect_docs():
     items = []
@@ -51,20 +63,23 @@ def collect_docs():
             status = fm.get("status", "in-progress").lower()
             if status in ("done", "merged"):
                 continue
+            labels = [x.strip() for x in fm.get("labels", "enabler,story,qa").split(",") if x.strip()]
             items.append({
                 "id": ident,
                 "title": f"{ident}: {fm.get('title', p.stem)}",
-                "labels": [x.strip() for x in fm.get("labels", "enabler,story,qa").split(",") if x.strip()],
+                "labels": labels,
                 "status": status,
                 "body": body.strip() or raw,
                 "path": str(p),
             })
     return items
 
+
 def list_issues():
     out = run(["gh", "issue", "list", "--repo", REPO, "--state", "all",
                "--json", "number,title,state,labels,milestone", "--limit", "200"])
     return json.loads(out)
+
 
 def find_issue_by_id(issues, ident):
     prefix = f"{ident}:"
@@ -73,7 +88,9 @@ def find_issue_by_id(issues, ident):
             return i
     return None
 
+
 def upsert_issue(item, existing):
+    ensure_labels(item["labels"])
     state = "closed" if item["status"] == "done" else "open"
     if existing:
         num = existing["number"]
@@ -93,10 +110,12 @@ def upsert_issue(item, existing):
         run(["gh", "issue", "close", str(num), "--repo", REPO, "--reason", "completed"], check=False)
     return num, "created"
 
+
 def add_to_project(num):
     url = f"https://github.com/{REPO}/issues/{num}"
     run(["gh", "project", "item-add", str(PROJECT_NUMBER),
          "--owner", PROJECT_OWNER, "--url", url], check=False)
+
 
 def upsert_marked(path: Path, start: str, end: str, content: str):
     text = path.read_text(encoding="utf-8") if path.exists() else ""
@@ -108,6 +127,7 @@ def upsert_marked(path: Path, start: str, end: str, content: str):
         sep = "\n\n" if text and not text.endswith("\n") else "\n"
         path.write_text(text + sep + block + "\n", encoding="utf-8")
 
+
 def render_table(issues):
     lines = ["| # | Title | State | Labels | Milestone |", "|---|---|---|---|---|"]
     for i in sorted(issues, key=lambda x: x["number"]):
@@ -118,6 +138,7 @@ def render_table(issues):
         lines.append(f"| {i['number']} | {i['title']} | {i['state']} | {labels} | {ms} |")
     return "\n".join(lines)
 
+
 def render_board(issues):
     open_i = [i for i in issues if i["state"] == "OPEN"]
     lines = [f"### Open ({len(open_i)})", "", "| # | Title | Labels |", "|---|---|---|"]
@@ -125,6 +146,7 @@ def render_board(issues):
         labels = ", ".join(l["name"] for l in i.get("labels", []))
         lines.append(f"| {i['number']} | {i['title']} | {labels} |")
     return "\n".join(lines)
+
 
 def main():
     docs = collect_docs()
@@ -152,6 +174,7 @@ def main():
     run(["git", "config", "user.name", "GitHub Actions"], cwd=WIKI_DIR)
     run(["git", "commit", "-m", "chore(wiki): sync issues and board"], cwd=WIKI_DIR)
     run(["git", "push", "origin", "master"], cwd=WIKI_DIR)
+
 
 if __name__ == "__main__":
     main()
