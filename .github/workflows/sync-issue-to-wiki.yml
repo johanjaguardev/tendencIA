@@ -7,8 +7,6 @@ on:
       - 'docs/enablers/**'
       - 'docs/hu/**'
       - 'scripts/sync_tasks_to_gh_and_wiki.py'
-  issues:
-    types: [opened, edited, closed, reopened]
   workflow_dispatch:
 
 permissions:
