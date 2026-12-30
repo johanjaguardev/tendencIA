@@ -1,79 +1,150 @@
 #!/usr/bin/env python3
-"""Sync tendencIA Issues with the GitHub Wiki.
-
-Only updates content between AUTO markers. Never removes or overwrites
-EN-01, BASELINE, or hand-written sections.
+"""Sync local docs (*.md) -> GitHub Issues -> Project v2 -> Wiki.
+Idempotent: matches Issues by ID in title/frontmatter, updates instead of duplicating.
 """
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 
 REPO = "johanjaguardev/tendencIA"
+PROJECT_NUMBER = 3
+PROJECT_OWNER = "johanjaguardev"
 WIKI_DIR = Path(os.environ.get("WIKI_DIR", "/tmp/tendencIA.wiki"))
-
+DOCS_DIRS = [Path("docs/enablers"), Path("docs/hu")]
 START_ENABLERS = "<!-- AUTO:enablers:start -->"
 END_ENABLERS = "<!-- AUTO:enablers:end -->"
 START_BOARD = "<!-- AUTO:board:start -->"
 END_BOARD = "<!-- AUTO:board:end -->"
 
-def run(cmd, cwd=None):
-    return subprocess.run(cmd, cwd=cwd, check=True, capture_output=True, text=True).stdout
+def run(cmd, cwd=None, check=True):
+    r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
+    if check and r.returncode != 0:
+        raise RuntimeError(f"{cmd} failed: {r.stderr}")
+    return r.stdout
 
-def get_issues():
-    out = run([
-        "gh", "issue", "list", "--repo", REPO, "--state", "all",
-        "--json", "number,title,state,labels,milestone", "--limit", "200"
-    ])
+def parse_frontmatter(text: str):
+    m = re.match(r"^---\n(.*?)\n---\n", text, re.DOTALL)
+    if not m:
+        return {}, text
+    fm = {}
+    for line in m.group(1).splitlines():
+        if ":" in line:
+            k, v = line.split(":", 1)
+            fm[k.strip()] = v.strip().strip("[]").replace('"', '')
+    return fm, text[m.end():]
+
+def collect_docs():
+    items = []
+    for d in DOCS_DIRS:
+        if not d.exists():
+            continue
+        for p in sorted(d.glob("*.md")):
+            raw = p.read_text(encoding="utf-8")
+            fm, body = parse_frontmatter(raw)
+            if not fm.get("id"):
+                continue
+            items.append({
+                "id": fm["id"].upper(),
+                "title": f"{fm['id'].upper()}: {fm.get('title', p.stem)}",
+                "labels": [x.strip() for x in fm.get("labels", "enabler,story,qa").split(",") if x.strip()],
+                "status": fm.get("status", "in-progress").lower(),
+                "body": body.strip() or raw,
+                "path": str(p),
+            })
+    return items
+
+def list_issues():
+    out = run(["gh", "issue", "list", "--repo", REPO, "--state", "all",
+               "--json", "number,title,state,labels,milestone", "--limit", "200"])
     return json.loads(out)
 
-def render_table(issues):
-    lines = [
-        "| # | Title | State | Labels | Milestone |",
-        "|---|---|---|---|---|"
-    ]
+def find_issue_by_id(issues, ident):
+    prefix = f"{ident}:"
     for i in issues:
-        labels = ", ".join(l["name"] for l in i.get("labels", []))
-        ms = (i.get("milestone") or {}).get("title", "")
-        lines.append(f"| {i['number']} | {i['title']} | {i['state']} | {labels} | {ms} |")
-    return "\n".join(lines)
+        if i["title"].upper().startswith(prefix):
+            return i
+    return None
+
+def upsert_issue(item, existing):
+    state = "closed" if item["status"] == "done" else "open"
+    if existing:
+        num = existing["number"]
+        run(["gh", "issue", "edit", str(num), "--repo", REPO,
+             "--title", item["title"], "--body", item["body"],
+             "--add-label", ",".join(item["labels"])])
+        if state == "closed":
+            run(["gh", "issue", "close", str(num), "--repo", REPO, "--reason", "completed"], check=False)
+        else:
+            run(["gh", "issue", "reopen", str(num), "--repo", REPO], check=False)
+        return num, "updated"
+    out = run(["gh", "issue", "create", "--repo", REPO,
+               "--title", item["title"], "--body", item["body"],
+               "--label", ",".join(item["labels"])])
+    num = int(re.search(r"/issues/(\d+)", out).group(1))
+    if state == "closed":
+        run(["gh", "issue", "close", str(num), "--repo", REPO, "--reason", "completed"], check=False)
+    return num, "created"
+
+def add_to_project(num):
+    url = f"https://github.com/{REPO}/issues/{num}"
+    run(["gh", "project", "item-add", str(PROJECT_NUMBER),
+         "--owner", PROJECT_OWNER, "--url", url], check=False)
 
 def upsert_marked(path: Path, start: str, end: str, content: str):
     text = path.read_text(encoding="utf-8") if path.exists() else ""
     block = f"{start}\n{content}\n{end}"
     if start in text and end in text:
-        pre = text.split(start)[0]
-        post = text.split(end)[1]
+        pre, post = text.split(start)[0], text.split(end)[1]
         path.write_text(pre + block + post, encoding="utf-8")
     else:
-        # Append only; do not touch existing content
         sep = "\n\n" if text and not text.endswith("\n") else "\n"
         path.write_text(text + sep + block + "\n", encoding="utf-8")
 
+def render_table(issues):
+    lines = ["| # | Title | State | Labels | Milestone |", "|---|---|---|---|---|"]
+    for i in sorted(issues, key=lambda x: x["number"]):
+        if i["state"] != "OPEN":
+            continue
+        labels = ", ".join(l["name"] for l in i.get("labels", []))
+        ms = (i.get("milestone") or {}).get("title", "")
+        lines.append(f"| {i['number']} | {i['title']} | {i['state']} | {labels} | {ms} |")
+    return "\n".join(lines)
+
+def render_board(issues):
+    open_i = [i for i in issues if i["state"] == "OPEN"]
+    lines = [f"### Open ({len(open_i)})", "", "| # | Title | Labels |", "|---|---|---|"]
+    for i in sorted(open_i, key=lambda x: x["number"]):
+        labels = ", ".join(l["name"] for l in i.get("labels", []))
+        lines.append(f"| {i['number']} | {i['title']} | {labels} |")
+    return "\n".join(lines)
+
 def main():
-    issues = get_issues()
+    docs = collect_docs()
+    issues = list_issues()
+    for item in docs:
+        existing = find_issue_by_id(issues, item["id"])
+        num, action = upsert_issue(item, existing)
+        print(f"{action.upper():7} #{num} {item['title']}")
+        add_to_project(num)
+
+    issues = list_issues()
     table = render_table(issues)
+    board = render_board(issues)
 
     WIKI_DIR.mkdir(parents=True, exist_ok=True)
-
-    # Preserve EN-01/BASELINE: only touch AUTO blocks
-    upsert_marked(
-        WIKI_DIR / "Enablers-y-HU.md",
-        START_ENABLERS, END_ENABLERS,
-        "### Auto-generated issues\n\n" + table,
-    )
-    upsert_marked(
-        WIKI_DIR / "Home.md",
-        START_BOARD, END_BOARD,
-        "### Auto-generated board\n\n" + table,
-    )
+    upsert_marked(WIKI_DIR / "Enablers-y-HU.md", START_ENABLERS, END_ENABLERS, table)
+    upsert_marked(WIKI_DIR / "Home.md", START_BOARD, END_BOARD, board)
 
     run(["git", "add", "-A"], cwd=WIKI_DIR)
     status = run(["git", "status", "--porcelain"], cwd=WIKI_DIR)
     if not status.strip():
         print("No wiki changes.")
         return
-    run(["git", "commit", "-m", "chore(wiki): sync issues"], cwd=WIKI_DIR)
+    run(["git", "config", "user.email", "actions@github.com"], cwd=WIKI_DIR)
+    run(["git", "config", "user.name", "GitHub Actions"], cwd=WIKI_DIR)
+    run(["git", "commit", "-m", "chore(wiki): sync issues and board"], cwd=WIKI_DIR)
     run(["git", "push", "origin", "master"], cwd=WIKI_DIR)
 
 if __name__ == "__main__":
