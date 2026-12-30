@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Sync local docs (*.md) -> GitHub Issues -> Project v2 -> Wiki.
 Idempotent: matches Issues by ID in title/frontmatter, updates instead of duplicating.
+Skips BASELINE and already completed/merged enablers.
 """
 import json
 import os
@@ -37,19 +38,24 @@ def parse_frontmatter(text: str):
 
 def collect_docs():
     items = []
+    skip_ids = {"BASELINE", "EN-01"}
     for d in DOCS_DIRS:
         if not d.exists():
             continue
         for p in sorted(d.glob("*.md")):
             raw = p.read_text(encoding="utf-8")
             fm, body = parse_frontmatter(raw)
-            if not fm.get("id"):
+            ident = fm.get("id", "").upper()
+            if not ident or ident in skip_ids:
+                continue
+            status = fm.get("status", "in-progress").lower()
+            if status in ("done", "merged"):
                 continue
             items.append({
-                "id": fm["id"].upper(),
-                "title": f"{fm['id'].upper()}: {fm.get('title', p.stem)}",
+                "id": ident,
+                "title": f"{ident}: {fm.get('title', p.stem)}",
                 "labels": [x.strip() for x in fm.get("labels", "enabler,story,qa").split(",") if x.strip()],
-                "status": fm.get("status", "in-progress").lower(),
+                "status": status,
                 "body": body.strip() or raw,
                 "path": str(p),
             })
