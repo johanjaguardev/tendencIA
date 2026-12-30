@@ -2,7 +2,7 @@
 id: EN-02
 title: Automatic Issues to Wiki Sync
 labels: [enabler, story, qa]
-status: in-progress
+status: done
 ---
 
 ## Description
