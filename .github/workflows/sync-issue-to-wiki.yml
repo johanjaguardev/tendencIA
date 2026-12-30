@@ -1,0 +1,32 @@
+name: Sync Issues to Wiki
+
+on:
+  issues:
+    types: [opened, edited, closed, reopened, labeled, unlabeled]
+  push:
+    branches: [main]
+    paths:
+      - 'docs/**'
+      - 'scripts/sync_tasks_to_gh_and_wiki.py'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Clone wiki
+        run: |
+          git clone https://x-access-token:${{ secrets.WIKI_PUSH_TOKEN }}@github.com/johanjaguardev/tendencIA.wiki.git /tmp/tendencIA.wiki
+
+      - name: Run sync
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WIKI_DIR: /tmp/tendencIA.wiki
+        run: python3 scripts/sync_tasks_to_gh_and_wiki.py
