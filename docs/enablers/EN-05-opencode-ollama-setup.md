@@ -3,6 +3,8 @@ id: EN-05
 title: OpenCode + Ollama Setup
 labels: [enabler]
 status: todo
+assignee: johanjaguardev
+due: 2027-01-01
 ---
 
 ## Scope

@@ -3,6 +3,8 @@ id: EN-06
 title: Academic Colombia Skills for MVP Draft
 labels: [enabler, docs]
 status: todo
+assignee: johanjaguardev
+due: 2027-01-02
 ---
 
 ## Scope

@@ -4,6 +4,7 @@ title: Aider + Ollama Local Configuration
 labels: [enabler, story, qa]
 status: done
 merged_in: 9051849
+assignee: johanjaguardev
 ---
 
 ## Description

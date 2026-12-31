@@ -3,6 +3,8 @@ id: EN-07
 title: Playwright Smoke QA for MVP Hola Mundo
 labels: [enabler, qa]
 status: todo
+assignee: johanjaguardev
+due: 2027-01-02
 ---
 
 ## Scope

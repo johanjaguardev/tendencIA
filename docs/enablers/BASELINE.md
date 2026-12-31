@@ -3,6 +3,7 @@ id: BASELINE
 title: Completed Baseline (pre EN-02)
 labels: [enabler, story, qa]
 status: done
+assignee: johanjaguardev
 ---
 
 ## Completed before EN-02

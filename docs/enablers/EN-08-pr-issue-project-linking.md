@@ -4,6 +4,7 @@ title: Link PRs to Issues, Project and Wiki
 labels: [enabler, ci, docs]
 status: todo
 due: 2027-01-01
+assignee: johanjaguardev
 ---
 
 ## Scope
