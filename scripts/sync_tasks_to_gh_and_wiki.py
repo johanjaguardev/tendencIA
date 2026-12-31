@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Sync local docs (*.md) -> GitHub Issues -> Project v2 -> Wiki.
 Idempotent: matches Issues by ID in title/frontmatter, updates instead of duplicating.
-Creates missing labels automatically. Applies default assignee and optional due date in Project v2.
+Creates missing labels automatically. Applies default assignee and Target Date in Project v2.
 """
 import json
 import os
@@ -13,6 +13,7 @@ REPO = "johanjaguardev/tendencIA"
 PROJECT_NUMBER = 3
 PROJECT_OWNER = "johanjaguardev"
 DEFAULT_ASSIGNEE = "johanjaguardev"
+TARGET_DATE_FIELD_ID = "PVTF_lAHOBSfuys4BeciCzhvi2Z4"
 WIKI_DIR = Path(os.environ.get("WIKI_DIR", "/tmp/tendencIA.wiki"))
 DOCS_DIRS = [Path("docs/enablers"), Path("docs/hu")]
 START_ENABLERS = "<!-- AUTO:enablers:start -->"
@@ -20,11 +21,13 @@ END_ENABLERS = "<!-- AUTO:enablers:end -->"
 START_BOARD = "<!-- AUTO:board:start -->"
 END_BOARD = "<!-- AUTO:board:end -->"
 
+
 def run(cmd, cwd=None, check=True):
     r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
     if check and r.returncode != 0:
         raise RuntimeError(f"{cmd} failed: {r.stderr}")
     return r.stdout
+
 
 def parse_frontmatter(text: str):
     m = re.match(r"^---\n(.*?)\n---\n", text, re.DOTALL)
@@ -37,6 +40,7 @@ def parse_frontmatter(text: str):
             fm[k.strip()] = v.strip().strip("[]").replace('"', '')
     return fm, text[m.end():]
 
+
 def ensure_labels(labels):
     for l in labels:
         l = l.strip()
@@ -44,6 +48,7 @@ def ensure_labels(labels):
             continue
         run(["gh", "label", "create", l, "--repo", REPO,
              "--color", "ededed", "--force"], check=False)
+
 
 def collect_docs():
     items = []
@@ -69,10 +74,12 @@ def collect_docs():
             })
     return items
 
+
 def list_issues():
     out = run(["gh", "issue", "list", "--repo", REPO, "--state", "all",
                "--json", "number,title,state,labels,milestone", "--limit", "200"])
     return json.loads(out)
+
 
 def find_issue_by_id(issues, ident):
     prefix = f"{ident}:"
@@ -80,6 +87,7 @@ def find_issue_by_id(issues, ident):
         if i["title"].upper().startswith(prefix):
             return i
     return None
+
 
 def upsert_issue(item, existing):
     ensure_labels(item["labels"])
@@ -104,15 +112,16 @@ def upsert_issue(item, existing):
         run(["gh", "issue", "close", str(num), "--repo", REPO, "--reason", "completed"], check=False)
     return num, "created"
 
+
 def add_to_project(num):
     url = f"https://github.com/{REPO}/issues/{num}"
     run(["gh", "project", "item-add", str(PROJECT_NUMBER),
          "--owner", PROJECT_OWNER, "--url", url], check=False)
 
+
 def set_due_date(num, due):
     if not due:
         return
-    # 1) get item id for issue in project
     q = f'''
     query {{
       repository(owner: "{PROJECT_OWNER}", name: "tendencIA") {{
@@ -120,7 +129,7 @@ def set_due_date(num, due):
           projectItems(first: 10) {{
             nodes {{
               id
-              project {{ number }}
+              project {{ number id }}
             }}
           }}
         }}
@@ -130,44 +139,16 @@ def set_due_date(num, due):
     data = json.loads(raw)
     items = data.get("data", {}).get("repository", {}).get("issue", {}).get("projectItems", {}).get("nodes", [])
     item_id = None
+    project_id = None
     for it in items:
         if it.get("project", {}).get("number") == PROJECT_NUMBER:
             item_id = it["id"]
+            project_id = it["project"]["id"]
             break
-    if not item_id:
+    if not item_id or not project_id:
         print(f"WARN no project item for #{num}")
         return
 
-    # 2) find field id for "Due date" (or "Target date") in project
-    q2 = f'''
-    query {{
-      organization(login: "{PROJECT_OWNER}") {{
-        projectV2(number: {PROJECT_NUMBER}) {{
-          fields(first: 50) {{
-            nodes {{
-              ... on ProjectV2FieldCommon {{ id name }}
-            }}
-          }}
-        }}
-      }}
-    }}'''
-    # Projects v2 can be user-owned, so try user query too
-    q2_user = q2.replace("organization(login:", "user(login:")
-    raw2 = run(["gh", "api", "graphql", "-f", f"query={q2_user}"], check=False)
-    if not raw2.strip():
-        raw2 = run(["gh", "api", "graphql", "-f", f"query={q2}"])
-    data2 = json.loads(raw2)
-    project_node = data2.get("data", {}).get("user", {}).get("projectV2") or data2.get("data", {}).get("organization", {}).get("projectV2")
-    field_id = None
-    for f in project_node.get("fields", {}).get("nodes", []):
-        if f and f.get("name", "").lower() in ("due date", "target date"):
-            field_id = f["id"]
-            break
-    if not field_id:
-        print(f"WARN no Due date/Target date field in project {PROJECT_NUMBER}")
-        return
-
-    # 3) mutation update field value
     mut = '''
     mutation($projectId: ID!, $itemId: ID!, $fieldId: ID!, $date: Date!) {
       updateProjectV2ItemFieldValue(input: {
@@ -177,16 +158,12 @@ def set_due_date(num, due):
         value: { date: $date }
       }) { projectV2Item { id } }
     }'''
-    # get project node id
-    raw3 = run(["gh", "api", "graphql", "-f", f'''query={{ user(login: "{PROJECT_OWNER}") {{ projectV2(number: {PROJECT_NUMBER}) {{ id }} }} }}'''], check=False)
-    if not raw3.strip():
-        raw3 = run(["gh", "api", "graphql", "-f", f'''query={{ organization(login: "{PROJECT_OWNER}") {{ projectV2(number: {PROJECT_NUMBER}) {{ id }} }} }}'''])
-    d3 = json.loads(raw3)
-    project_id = (d3.get("data", {}).get("user") or d3.get("data", {}).get("organization"))["projectV2"]["id"]
-
     run(["gh", "api", "graphql", "-f", f"query={mut}",
-         "-F", f"projectId={project_id}", "-F", f"itemId={item_id}",
-         "-F", f"fieldId={field_id}", "-F", f"date={due}"], check=False)
+         "-F", f"projectId={project_id}",
+         "-F", f"itemId={item_id}",
+         "-F", f"fieldId={TARGET_DATE_FIELD_ID}",
+         "-F", f"date={due}"], check=False)
+
 
 def upsert_marked(path: Path, start: str, end: str, content: str):
     text = path.read_text(encoding="utf-8") if path.exists() else ""
@@ -198,6 +175,7 @@ def upsert_marked(path: Path, start: str, end: str, content: str):
         sep = "\n\n" if text and not text.endswith("\n") else "\n"
         path.write_text(text + sep + block + "\n", encoding="utf-8")
 
+
 def render_table(issues):
     lines = ["| # | Title | State | Labels | Milestone |", "|---|---|---|---|---|"]
     for i in sorted(issues, key=lambda x: x["number"]):
@@ -208,6 +186,7 @@ def render_table(issues):
         lines.append(f"| {i['number']} | {i['title']} | {i['state']} | {labels} | {ms} |")
     return "\n".join(lines)
 
+
 def render_board(issues):
     open_i = [i for i in issues if i["state"] == "OPEN"]
     lines = [f"### Open ({len(open_i)})", "", "| # | Title | Labels |", "|---|---|---|"]
@@ -215,6 +194,7 @@ def render_board(issues):
         labels = ", ".join(l["name"] for l in i.get("labels", []))
         lines.append(f"| {i['number']} | {i['title']} | {labels} |")
     return "\n".join(lines)
+
 
 def main():
     docs = collect_docs()
@@ -243,6 +223,7 @@ def main():
     run(["git", "config", "user.name", "GitHub Actions"], cwd=WIKI_DIR)
     run(["git", "commit", "-m", "chore(wiki): sync issues and board"], cwd=WIKI_DIR)
     run(["git", "push", "origin", "master"], cwd=WIKI_DIR)
+
 
 if __name__ == "__main__":
     main()
