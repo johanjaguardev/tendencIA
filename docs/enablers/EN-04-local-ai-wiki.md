@@ -3,6 +3,7 @@ id: EN-04
 title: Local AI Reads Wiki and Generates User Stories
 labels: [enabler, story, qa]
 status: in-progress
+assignee: johanjaguardev
 ---
 
 ## Description

@@ -3,6 +3,7 @@ id: EN-03
 title: Push-to-main Docs and SENA Draft Pipeline
 labels: [enabler, story, qa]
 status: in-progress
+assignee: johanjaguardev
 ---
 
 ## Description
