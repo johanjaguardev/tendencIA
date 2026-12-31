@@ -5,6 +5,7 @@ labels: [enabler, story, qa]
 status: done
 merged_in: 9051849
 assignee: johanjaguardev
+due: 2026-12-30
 ---
 
 ## Description

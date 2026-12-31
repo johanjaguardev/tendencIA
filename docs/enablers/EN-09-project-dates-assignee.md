@@ -2,7 +2,7 @@
 id: EN-09
 title: Project Dates and Default Assignee
 labels: [enabler, ci]
-status: todo
+status: done
 assignee: johanjaguardev
 due: 2026-12-31
 ---

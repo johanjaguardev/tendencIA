@@ -4,6 +4,7 @@ title: Automatic Issues to Wiki Sync
 labels: [enabler, story, qa]
 status: done
 assignee: johanjaguardev
+due: 2026-12-30
 ---
 
 ## Description
