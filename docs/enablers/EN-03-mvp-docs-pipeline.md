@@ -4,6 +4,7 @@ title: Push-to-main Docs and SENA Draft Pipeline
 labels: [enabler, story, qa]
 status: in-progress
 assignee: johanjaguardev
+due: 2027-01-04
 ---
 
 ## Description

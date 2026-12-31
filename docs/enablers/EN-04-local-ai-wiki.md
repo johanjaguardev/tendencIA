@@ -4,6 +4,7 @@ title: Local AI Reads Wiki and Generates User Stories
 labels: [enabler, story, qa]
 status: in-progress
 assignee: johanjaguardev
+due: 2027-01-05
 ---
 
 ## Description
