@@ -4,6 +4,7 @@ title: Completed Baseline (pre EN-02)
 labels: [enabler, story, qa]
 status: done
 assignee: johanjaguardev
+due: 2026-12-30
 ---
 
 ## Completed before EN-02
